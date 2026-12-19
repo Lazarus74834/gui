@@ -96,6 +96,10 @@ export default defineConfig({
     },
     // Keep Gui's own UI server off 5173/3000 so it never collides with the projects it previews.
     server: { port: 5737, strictPort: true },
+    define: {
+      // Set by scripts/install-alongside.sh: Gui Custom's mark is purple, as its icon is.
+      __GUI_MARK_PURPLE__: JSON.stringify(process.env.GUI_MARK === 'purple'),
+    },
     plugins: [
       react({ babel: { plugins: ['babel-plugin-react-compiler'] } }),
       tailwindcss(),

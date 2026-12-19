@@ -25,8 +25,9 @@ fi
 
 # No Developer ID certificate needed: the build gets an ad-hoc signature.
 export CSC_IDENTITY_AUTO_DISCOVERY="${CSC_IDENTITY_AUTO_DISCOVERY:-false}"
-bun run build
-# Its icon is Gui's mark in purple (build/custom/icon.icon), to tell the two apart in the Dock.
+# Gui's mark is purple throughout: in the app (GUI_MARK, src/renderer/src/lib/gui-mark.tsx) and
+# its icon (build/custom/icon.icon), to tell the two apart in the Dock and on screen.
+GUI_MARK=purple bun run build
 # productName names the bundle; extraMetadata.productName is the packaged package.json's,
 # which Electron names the data folder after.
 bunx --bun electron-builder --mac --dir \
