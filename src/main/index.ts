@@ -70,6 +70,7 @@ import {
   isCustomViewport,
   isDrawerTab,
   isKeepAwakeMode,
+  isLandscapeViewport,
   isPanelEdge,
   isProjectTemplate,
   isTerminalId,
@@ -1476,7 +1477,14 @@ function registerIpc() {
   on(Send.reload, (tab) => tab.reload())
   on(Send.setViewport, (tab, viewport) => {
     // A custom size only when it's the open canvas frame's own (the tab checks).
-    if (isViewport(viewport) || isCustomViewport(viewport)) tab.setViewport(viewport)
+    if (isViewport(viewport) || isLandscapeViewport(viewport) || isCustomViewport(viewport))
+      tab.pickViewport(viewport)
+  })
+  on(Send.toggleSideBySide, (tab, device) => {
+    if (isViewport(device)) tab.toggleSideBySide(device)
+  })
+  on(Send.rotateViewport, (tab, viewport) => {
+    if (isViewport(viewport) || isLandscapeViewport(viewport)) tab.rotateViewport(viewport)
   })
   on(Send.zoomPreview, (tab, step) => {
     if (step === 1 || step === -1 || step === 0) tab.zoom(step)
@@ -2280,7 +2288,7 @@ function buildMenu() {
         ...item('forward', { click: withWindow((w) => w.forward()) }),
         { type: 'separator' },
         ...VIEWPORTS.flatMap(({ id }) =>
-          item(VIEWPORT_SHORTCUTS[id], { click: withWindow((w) => w.setViewport(id)) }),
+          item(VIEWPORT_SHORTCUTS[id], { click: withWindow((w) => w.pickViewport(id)) }),
         ),
         ...DEVICE_KINDS.filter((kind) => !deviceUnavailable(kind)).map((kind) => ({
           label: DEVICE_NAMES[kind],

@@ -20,6 +20,8 @@ export const SYMBOLS = {
   CircleSlash: 'nosign',
   CircleUser: 'person.crop.circle',
   Clock: 'clock',
+  // Devices side by side: a screen split in three.
+  Columns3: 'rectangle.split.3x1',
   Crop: 'crop',
   Ellipsis: 'ellipsis',
   ExternalLink: 'arrow.up.right',
@@ -56,6 +58,8 @@ export const SYMBOLS = {
   Redo2: 'arrow.uturn.forward',
   Reply: 'arrowshape.turn.up.left',
   RotateCw: 'arrow.clockwise',
+  // Turns a device on its side.
+  RotateDevice: 'rotate.right',
   Search: 'magnifyingglass',
   Settings: 'gearshape',
   Shapes: 'square.on.circle',

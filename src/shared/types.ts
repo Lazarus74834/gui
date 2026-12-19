@@ -380,11 +380,55 @@ export type DeviceViewport = (typeof VIEWPORTS)[number]['id']
  * (`frameViewport`): a frame like a device's at exactly that size.
  */
 export type CustomViewport = `${number}x${number}`
-export type Viewport = DeviceViewport | CustomViewport
+
+/** The devices that turn on their side (Rotate): a tablet and a phone. */
+export const ROTATABLE_VIEWPORTS = ['tablet', 'mobile'] as const satisfies readonly DeviceViewport[]
+export type RotatableViewport = (typeof ROTATABLE_VIEWPORTS)[number]
+/** A tablet or phone on its side: its size with width and height swapped. */
+export type LandscapeViewport = `${RotatableViewport}-landscape`
+export type Viewport = DeviceViewport | LandscapeViewport | CustomViewport
+
+const LANDSCAPE = '-landscape'
 
 export function isViewport(value: unknown): value is DeviceViewport {
   return VIEWPORTS.some((viewport) => viewport.id === value)
 }
+
+export function isRotatable(value: unknown): value is RotatableViewport {
+  return ROTATABLE_VIEWPORTS.some((id) => id === value)
+}
+
+export function isLandscapeViewport(value: unknown): value is LandscapeViewport {
+  return (
+    typeof value === 'string' &&
+    value.endsWith(LANDSCAPE) &&
+    isRotatable(value.slice(0, -LANDSCAPE.length))
+  )
+}
+
+/** The device a viewport is, whichever way up; null for a canvas frame's own size. */
+export function deviceOf(viewport: Viewport): DeviceViewport | null {
+  if (isLandscapeViewport(viewport))
+    return viewport.slice(0, -LANDSCAPE.length) as RotatableViewport
+  return isViewport(viewport) ? viewport : null
+}
+
+/** `device` on its side (when it turns) or upright. */
+export function oriented(device: DeviceViewport, landscape: boolean): Viewport {
+  return landscape && isRotatable(device) ? `${device}${LANDSCAPE}` : device
+}
+
+/** The same device turned a quarter: upright on its side, or back; itself when it can't turn. */
+export function rotated(viewport: Viewport): Viewport {
+  const device = deviceOf(viewport)
+  if (!device || !isRotatable(device)) return viewport
+  return oriented(device, !isLandscapeViewport(viewport))
+}
+
+/** The viewports the side-by-side view can show: the devices with a size of their own. */
+export const SIDE_BY_SIDE_VIEWPORTS = VIEWPORTS.filter(({ size }) => size !== null).map(
+  ({ id }) => id,
+)
 
 const CUSTOM = /^(\d+)x(\d+)$/
 
@@ -400,6 +444,11 @@ export function isCustomViewport(value: unknown): value is CustomViewport {
 export function viewportSpec(id: Viewport): ViewportSpec {
   const size = customSize(id)
   if (size) return { id, name: `${size.width} × ${size.height}`, size, mobile: false }
+  if (isLandscapeViewport(id)) {
+    const upright = viewportSpec(deviceOf(id) ?? 'desktop')
+    const turned = upright.size && { width: upright.size.height, height: upright.size.width }
+    return { ...upright, id, size: turned }
+  }
   return VIEWPORTS.find((viewport) => viewport.id === id) ?? VIEWPORTS[0]
 }
 
@@ -529,6 +578,14 @@ export interface PreviewState {
   viewport: Viewport
   /** The device frame the preview is shown in; null for Desktop, which fills the canvas */
   frame: ViewportFrame | null
+  /**
+   * The devices ticked to show side by side (Laptop, Tablet, Mobile, each either way up), in
+   * VIEWPORTS order; empty for one at a time. `viewport` is one of them: the live preview,
+   * which Design mode and the agent use. The others are copies of its page (main/device-mirrors.ts).
+   */
+  sideBySide: Viewport[]
+  /** The frames of the copies beside the preview while side by side, for the chrome to draw */
+  mirrors: ViewportFrame[]
   /**
    * Desktop's page zoom, 1 at 100% (View → Zoom In, Zoom Out, Actual Size). A device frame's
    * zoom is its `frame.scale`.

@@ -70,6 +70,41 @@ export function placeFrame(
   return { bounds, scale }
 }
 
+/**
+ * Where devices of `sizes` go side by side in `area`, left to right: all drawn at one scale,
+ * so they compare at their true sizes, as large as fits (never past 100%), with
+ * `FRAME_MARGIN` between them. Their tops line up, so their labels do; the row is centered.
+ */
+export function placeSideBySide(
+  sizes: readonly { width: number; height: number }[],
+  area: Rect,
+): { bounds: Rect; scale: number }[] {
+  if (sizes.length === 0) return []
+  const total = sizes.reduce((sum, size) => sum + size.width, 0)
+  const tallest = Math.max(...sizes.map((size) => size.height))
+  const room = {
+    width: area.width - FRAME_MARGIN * (sizes.length + 1),
+    height: area.height - FRAME_MARGIN * 2 - FRAME_LABEL_HEIGHT,
+  }
+  const fit = Math.min(1, room.width / total, room.height / tallest)
+  const scale = Math.max(MIN_FRAME_SCALE, Math.floor(fit * 1000) / 1000)
+  const drawn = sizes.map((size) => ({
+    width: Math.round(size.width * scale),
+    height: Math.round(size.height * scale),
+  }))
+  const row = drawn.reduce((sum, size) => sum + size.width, 0) + FRAME_MARGIN * (sizes.length - 1)
+  const height = Math.round(tallest * scale)
+  const top = Math.round(
+    area.y + FRAME_LABEL_HEIGHT + (area.height - FRAME_LABEL_HEIGHT - height) / 2,
+  )
+  let x = Math.round(area.x + (area.width - row) / 2)
+  return drawn.map((size) => {
+    const bounds = { x, y: top, ...size }
+    x += size.width + FRAME_MARGIN
+    return { bounds, scale }
+  })
+}
+
 /** The rulers along the canvas's top and left edges (⇧R), which the preview moves over for. */
 export const RULER_SIZE = 20
 

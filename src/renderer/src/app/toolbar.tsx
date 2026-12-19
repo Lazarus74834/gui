@@ -11,14 +11,19 @@ import {
   type BoardState,
   type CustomViewport,
   type DeviceViewport,
+  deviceOf,
   frameViewport,
   isCustomViewport,
+  isLandscapeViewport,
+  isRotatable,
   isViewport,
   type PreviewAgentState,
   type PreviewState,
+  SIDE_BY_SIDE_VIEWPORTS,
   type ToolbarMenuItem,
   type UpdateOffer,
   VIEWPORTS,
+  type Viewport,
   viewportSpec,
   type WindowState,
 } from '../../../shared/types'
@@ -33,6 +38,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Columns3,
   Crop,
   Ellipsis,
   Folder,
@@ -140,6 +146,22 @@ const FRAME_STEPS: FitStep[] = [
   { tool: 'select', to: 'hidden' },
 ]
 
+/** The toolbar's choice for `viewport`: its device's, turned on its side when it is. */
+function deviceChoice(viewport: Viewport) {
+  const device = deviceOf(viewport) ?? 'desktop'
+  const choice = VIEWPORT_CHOICES.find(({ value }) => value === device) ?? VIEWPORT_CHOICES[0]
+  if (!isLandscapeViewport(viewport)) return choice
+  const { size } = viewportSpec(viewport)
+  const detail = size ? ` · ${size.width} × ${size.height}` : ''
+  return { ...choice, title: `${choice.label} (landscape)${detail}` }
+}
+
+/** "Tablet", or "Tablet (landscape)" on its side. */
+function deviceName(viewport: Viewport) {
+  const { name } = viewportSpec(viewport)
+  return isLandscapeViewport(viewport) ? `${name} (landscape)` : name
+}
+
 /** The viewports as the "…" menu lists them, with their keys. */
 const VIEWPORT_ITEMS: ToolbarMenuItem[] = VIEWPORT_CHOICES.map(({ value, label, shortcut }) => ({
   type: 'radio',
@@ -190,7 +212,7 @@ export function Toolbar({ state }: { state: WindowState }) {
   }
   // A size of its own in a project is the agent's, checking a width for a moment.
   const checking = isCustomViewport(preview.viewport) ? preview.viewport : null
-  if (!shown('viewport')) section(...viewportItems(preview, checking))
+  if (!shown('viewport')) section(...viewportItems(preview, checking, true))
   const tools: ToolbarMenuItem[] = []
   if (!shown('rulers'))
     tools.push({
@@ -249,6 +271,7 @@ export function Toolbar({ state }: { state: WindowState }) {
               own={checking}
               ownTitle="The agent’s check"
               agentChecking={preview.target === 'web' && preview.agentViewport}
+              project
             />
           )}
 
@@ -439,26 +462,74 @@ function ChatButton({ visible }: { visible: boolean }) {
  * The size menu: an open canvas frame's own size (`own`) first when it has one, then the
  * viewports, then the phones this machine can show (a canvas has none).
  */
-function viewportItems(preview: PreviewState, own: CustomViewport | null) {
+function viewportItems(preview: PreviewState, own: CustomViewport | null, project = false) {
   const { viewport, target, devices } = preview
+  const together = project && showsSideBySide(preview)
   const items: ToolbarMenuItem[] = [...VIEWPORT_ITEMS]
   if (own)
     items.unshift(
       { type: 'radio', id: `viewport:${own}`, label: viewportSpec(own).name },
       { type: 'separator' },
     )
-  if (devices.length) items.push({ type: 'separator' })
+  // A project's devices tick to show side by side; the one showing is ticked already.
+  const extra: ToolbarMenuItem[] = []
+  if (project) {
+    const ticked = together ? preview.sideBySide.map(deviceOf) : [deviceOf(viewport)]
+    extra.push(
+      { type: 'separator' },
+      ...SIDE_BY_SIDE_VIEWPORTS.map(
+        (id): ToolbarMenuItem => ({
+          type: 'checkbox',
+          id: `side:${id}`,
+          label: `Side by Side: ${viewportSpec(id).name}`,
+          checked: target === 'web' && ticked.includes(id),
+        }),
+      ),
+    )
+    const device = deviceOf(viewport)
+    if (target === 'web' && isRotatable(device))
+      extra.push(
+        { type: 'separator' },
+        {
+          id: `rotate:${viewport}`,
+          label: `Rotate ${viewportSpec(viewport).name} to ${isLandscapeViewport(viewport) ? 'Portrait' : 'Landscape'}`,
+        },
+      )
+  }
+  if (devices.length) extra.push({ type: 'separator' })
   for (const kind of devices)
-    items.push({ type: 'radio', id: `device:${kind}`, label: DEVICE_NAMES[kind] })
-  const shown = target === 'web' ? `viewport:${viewport}` : `device:${target}`
-  return items.map((item) =>
+    extra.push({ type: 'radio', id: `device:${kind}`, label: DEVICE_NAMES[kind] })
+  // A device either way up is its item; side by side, no one device is.
+  const shown =
+    target !== 'web'
+      ? `device:${target}`
+      : together
+        ? null
+        : `viewport:${deviceOf(viewport) ?? viewport}`
+  const radios = items.map((item) =>
     item.type === 'separator' ? item : { ...item, checked: item.id === shown },
   )
+  return [
+    ...radios,
+    ...extra.map((item) =>
+      item.type === 'radio' ? { ...item, checked: item.id === shown } : item,
+    ),
+  ]
+}
+
+/** Two or more devices show side by side, the preview one of them. */
+function showsSideBySide({ sideBySide, viewport, target }: PreviewState) {
+  return target === 'web' && sideBySide.length > 1 && sideBySide.includes(viewport)
 }
 
 function chooseViewport(id: string) {
   const device = id.replace(/^device:/, '')
   if (isDeviceKind(device)) return gui.setPreviewTarget(device)
+  const ticked = id.replace(/^side:/, '')
+  if (id.startsWith('side:') && isViewport(ticked)) return gui.toggleSideBySide(ticked)
+  const turned = id.replace(/^rotate:/, '')
+  if (id.startsWith('rotate:') && (isViewport(turned) || isLandscapeViewport(turned)))
+    return gui.rotateViewport(turned)
   const viewport = id.replace(/^viewport:/, '')
   if (isViewport(viewport) || isCustomViewport(viewport)) gui.setViewport(viewport)
 }
@@ -495,11 +566,14 @@ function ViewportButton({
   own = null,
   ownTitle = 'The frame’s size',
   agentChecking = false,
+  project = false,
 }: {
   preview: PreviewState
   own?: CustomViewport | null
   ownTitle?: string
   agentChecking?: boolean
+  /** A project's preview, whose devices can show side by side and turn on their side */
+  project?: boolean
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -514,7 +588,13 @@ function ViewportButton({
           title: `${agentChecking ? 'The agent’s check' : ownTitle} · ${viewportSpec(own).name}`,
           icon: Crop,
         }
-      : (VIEWPORT_CHOICES.find((choice) => choice.value === viewport) ?? VIEWPORT_CHOICES[0])
+      : project && showsSideBySide(preview)
+        ? {
+            label: 'Side by Side',
+            title: `Side by side · ${preview.sideBySide.map(deviceName).join(', ')}`,
+            icon: Columns3,
+          }
+        : deviceChoice(viewport)
   const title =
     agentChecking && !isPhone && !isOwn && current
       ? `The agent’s check · ${current.title}`
@@ -540,7 +620,7 @@ function ViewportButton({
         const box = button.current?.getBoundingClientRect()
         if (!box) return
         setOpen(true)
-        const items = viewportItems(preview, own)
+        const items = viewportItems(preview, own, project)
         const id = await gui.showToolbarMenu(items, { x: box.left, y: box.bottom + MENU_GAP })
         setOpen(false)
         if (id) chooseViewport(id)

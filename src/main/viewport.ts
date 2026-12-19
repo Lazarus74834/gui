@@ -1,4 +1,4 @@
-import { placeFrame } from '../shared/layout'
+import { placeFrame, placeSideBySide } from '../shared/layout'
 import { type Rect, type Viewport, viewportSpec } from '../shared/types'
 import type { Inspector } from './inspector'
 
@@ -55,6 +55,33 @@ export function placePreview(
   }
   const { bounds, scale } = placeFrame(size, area, zoom)
   return { bounds, emulation: { ...size, scale, mobile } }
+}
+
+/** One device in the side-by-side row: where it goes, and how its page is emulated there. */
+export interface Placement {
+  viewport: Viewport
+  bounds: Rect
+  emulation: Emulation
+}
+
+/**
+ * Where each of `viewports` goes side by side in `area` (`placeSideBySide`), all at one
+ * scale. Only devices with a size of their own; any other is left out.
+ */
+export function placeGroup(viewports: readonly Viewport[], area: Rect): Placement[] {
+  const sized = viewports.flatMap((viewport) => {
+    const { size, mobile } = viewportSpec(viewport)
+    return size ? [{ viewport, size, mobile }] : []
+  })
+  const places = placeSideBySide(
+    sized.map(({ size }) => size),
+    area,
+  )
+  return sized.flatMap(({ viewport, size, mobile }, index) => {
+    const place = places[index]
+    if (!place) return []
+    return [{ viewport, bounds: place.bounds, emulation: { ...size, scale: place.scale, mobile } }]
+  })
 }
 
 /**

@@ -19,6 +19,7 @@ import type {
   ChatSummary,
   CliActionResult,
   CustomAgentEntry,
+  DeviceViewport,
   DrawerTab,
   GuideStrips,
   ImageAttachment,
@@ -146,6 +147,8 @@ export const Send = {
   forward: 'preview:forward',
   reload: 'preview:reload',
   setViewport: 'preview:viewport',
+  toggleSideBySide: 'preview:side-by-side',
+  rotateViewport: 'preview:rotate',
   zoomPreview: 'preview:zoom',
   setPreviewTarget: 'preview:target',
   watchDevice: 'device:watch',
@@ -589,6 +592,10 @@ export interface GuiApi {
   forward(): void
   reload(): void
   setViewport(viewport: Viewport): void
+  /** Ticks or unticks a device to show side by side with the others ticked */
+  toggleSideBySide(device: DeviceViewport): void
+  /** Turns the tablet or phone shown as `viewport` on its side, or back upright */
+  rotateViewport(viewport: Viewport): void
   /** Zooms the viewport shown in (`step` 1), out (-1), or back to 100% or fitting (0) */
   zoomPreview(step: 1 | -1 | 0): void
   /**

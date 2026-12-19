@@ -3,13 +3,17 @@ import { DEVICE_NAMES, type DeviceKind, type DeviceState } from '../../../shared
 import type { StartForm } from '../../../shared/ipc'
 import { IS_MAC, THIS_COMPUTER, YOUR_COMPUTER } from '../../../shared/platform'
 import {
+  deviceOf,
   frameLabel,
+  isLandscapeViewport,
+  isRotatable,
   type ProjectInfo,
   type ProjectSetup,
   type ProjectTemplate,
   projectTemplates,
   type SetupConsent,
   type ViewportFrame,
+  viewportSpec,
   type WindowState,
   type WorkspaceApp,
 } from '../../../shared/types'
@@ -36,6 +40,7 @@ import {
   KeyRound,
   Package,
   Play,
+  RotateDevice,
   Shapes,
   Smartphone,
   TriangleAlert,
@@ -134,8 +139,16 @@ export function Canvas({ state }: { state: WindowState }) {
           frame={preview.frame}
           agentActive={preview.agent !== null}
           agentViewport={preview.agentViewport}
+          rotatable={preview.target === 'web'}
         />
       )}
+      {/* Side by side, the devices beside the preview: main sends them only at rest. */}
+      {preview.visible &&
+        !state.shortcutsOpen &&
+        !morphing &&
+        preview.mirrors.map((frame) => (
+          <ViewportEdge key={deviceOf(frame.viewport) ?? frame.viewport} frame={frame} rotatable />
+        ))}
       {preview.still && !preview.visible && <Still src={preview.still} frame={preview.frame} />}
       {/* The column sits in the middle while it fits (its text still starts at the left);
           scrolls from the top in a short window. */}
@@ -185,17 +198,34 @@ function ViewportEdge({
   frame,
   agentActive = false,
   agentViewport = false,
+  rotatable = false,
 }: {
   frame: ViewportFrame
   agentActive?: boolean
   agentViewport?: boolean
+  /** A project's tablet or phone, which a button at the label's end turns on its side */
+  rotatable?: boolean
 }) {
+  const { viewport } = frame
+  const turns = rotatable && isRotatable(deviceOf(viewport))
   return (
     <DeviceFrame
       rect={frame.rect}
-      {...frameLabel(frame.viewport, frame.scale)}
+      {...frameLabel(viewport, frame.scale)}
       agentActive={agentActive}
       agentViewport={agentViewport}
+      trailing={
+        turns && (
+          <IconButton
+            size="xs"
+            icon={RotateDevice}
+            label={`Rotate ${viewportSpec(viewport).name} to ${isLandscapeViewport(viewport) ? 'Portrait' : 'Landscape'}`}
+            // Over the message's scroller, which fills the canvas after it.
+            className="relative z-10"
+            onClick={() => gui.rotateViewport(viewport)}
+          />
+        )
+      }
     />
   )
 }

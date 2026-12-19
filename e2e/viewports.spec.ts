@@ -7,6 +7,7 @@ import {
   type ElementContext,
   isRegion,
   type Rect,
+  SIDE_BY_SIDE_VIEWPORTS,
   VIEWPORTS,
   viewportSpec,
 } from '../src/shared/types'
@@ -281,7 +282,12 @@ test('each viewport lays the page out at its device size, scaled to fit the wind
   await sleep(300)
   expect(await chooseFromButtonMenu(session.app, viewport, 'Laptop')).toEqual(
     // The phones this machine can show come after them.
-    [...VIEWPORTS.map(({ name }) => name), ...(process.platform === 'darwin' ? ['iPhone'] : [])],
+    [
+      ...VIEWPORTS.map(({ name }) => name),
+      // Ticked to show side by side: the devices with a size of their own.
+      ...SIDE_BY_SIDE_VIEWPORTS.map((id) => `Side by Side: ${viewportSpec(id).name}`),
+      ...(process.platform === 'darwin' ? ['iPhone'] : []),
+    ],
   )
   await expect(viewport).toHaveAccessibleName('Viewport: Laptop')
   await expect(viewport).toHaveAttribute('title', 'Laptop · 1440 × 900')
@@ -685,4 +691,107 @@ test("the agent is told the viewport, and its screenshots are the device's size"
   })
   expect(Math.abs(before.width / before.height - after.width / after.height)).toBeLessThan(0.05)
   await session.shot('edited-scaled')
+})
+
+/**
+ * Runs in main: every page on screen in the first window (the preview, and side by side the
+ * copies beside it), with where it is and the size it lays out at.
+ */
+async function devicePages({ BrowserWindow, WebContentsView }: ElectronModule) {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win) return []
+  const views = win.contentView.children.filter(
+    (child): child is InstanceType<typeof WebContentsView> =>
+      child instanceof WebContentsView &&
+      child.getVisible() &&
+      /^https?:\/\//.test(child.webContents.getURL()),
+  )
+  return Promise.all(
+    views.map(async (view) => ({
+      bounds: view.getBounds(),
+      url: view.webContents.getURL(),
+      size: (await view.webContents
+        .executeJavaScript('({ width: innerWidth, height: innerHeight })')
+        .catch(() => null)) as Size | null,
+    })),
+  )
+}
+
+/** Waits for exactly the pages of `sizes` ("1440x900") on screen, and returns them left to right. */
+function pagesAt(session: GuiSession, sizes: string[], label: string) {
+  const wanted = [...sizes].sort().join()
+  return waitFor(async () => {
+    const pages = await session.app.evaluate(devicePages)
+    const have = pages.map(({ size }) => `${size?.width}x${size?.height}`)
+    if (have.sort().join() !== wanted) return null
+    return pages.sort((a, b) => a.bounds.x - b.bounds.x)
+  }, label)
+}
+
+test('devices show side by side, and a tablet or phone turns on its side', async ({ launch }) => {
+  const session = await launch({ fixture: 'vite' })
+  await session.waitForPreview()
+  await session.app.evaluate(setContentSize, LARGE_WINDOW)
+  const viewport = session.chrome.getByRole('button', { name: /^Viewport: / })
+
+  // Ticking a device puts it beside the one showing; the preview stays the tablet.
+  await chooseFromButtonMenu(session.app, viewport, 'Tablet')
+  await chooseFromButtonMenu(session.app, viewport, 'Side by Side: Mobile')
+  await chooseFromButtonMenu(session.app, viewport, 'Side by Side: Laptop')
+  await expect(viewport).toHaveAccessibleName('Viewport: Side by Side')
+  const ticked = (await session.state()).preview
+  expect(ticked.sideBySide).toEqual(['laptop', 'tablet', 'mobile'])
+  expect(ticked.viewport).toBe('tablet')
+
+  // Each page at its own device's size, in a row, at one scale, their tops lined up.
+  const row = await pagesAt(session, ['1440x900', '820x1180', '390x844'], 'three devices')
+  expect(row.map(({ size }) => size?.width)).toEqual([1440, 820, 390])
+  const scales = row.map(({ bounds, size }) => bounds.width / (size?.width ?? 1))
+  for (const scale of scales) expect(scale).toBeCloseTo(scales[0] ?? 0, 2)
+  for (const [index, page] of row.entries()) {
+    expect(page.bounds.y).toBe(row[0]?.bounds.y ?? -1)
+    const next = row[index + 1]
+    if (next)
+      expect(next.bounds.x).toBeGreaterThanOrEqual(
+        page.bounds.x + page.bounds.width + FRAME_MARGIN - 1,
+      )
+  }
+  // The chrome frames and names every one of them.
+  const label = (text: RegExp) => session.chrome.locator('main p', { hasText: text })
+  await expect(label(/^Laptop · 1440 × 900/)).toBeVisible()
+  await expect(label(/^Tablet · 820 × 1180/)).toBeVisible()
+  await expect(label(/^Mobile · 390 × 844/)).toBeVisible()
+  await session.shot('side-by-side')
+
+  // The phone beside the preview turns on its side, then the preview's tablet does.
+  await session.chrome.getByRole('button', { name: 'Rotate Mobile to Landscape' }).click()
+  await pagesAt(session, ['1440x900', '820x1180', '844x390'], 'the phone on its side')
+  expect((await session.state()).preview.sideBySide).toEqual([
+    'laptop',
+    'tablet',
+    'mobile-landscape',
+  ])
+  await session.chrome.getByRole('button', { name: 'Rotate Tablet to Landscape' }).click()
+  await pagesAt(session, ['1440x900', '1180x820', '844x390'], 'the tablet on its side')
+  expect((await session.state()).preview.viewport).toBe('tablet-landscape')
+  // Its label names it by its size on its side.
+  await expect(label(/^Mobile · 844 × 390/)).toBeVisible()
+  await session.shot('side-by-side-landscape')
+
+  // The copies follow the preview to another address.
+  const url = new URL('/?side=1', (await session.state()).preview.url ?? '').toString()
+  await session.chrome.evaluate((to) => window.gui.navigate(to), url)
+  await waitFor(async () => {
+    const pages = await session.app.evaluate(devicePages)
+    return pages.length === 3 && pages.every((page) => page.url === url)
+  }, 'every device at the new address')
+
+  // One device on its own again: the copies close, and the tablet comes back on its side.
+  await chooseFromButtonMenu(session.app, viewport, 'Tablet')
+  await pagesAt(session, ['1180x820'], 'the tablet on its own')
+  const alone = (await session.state()).preview
+  expect(alone.sideBySide).toEqual([])
+  expect(alone.mirrors).toEqual([])
+  await expect(viewport).toHaveAttribute('title', 'Tablet (landscape) · 1180 × 820')
+  await expect(label(/^Mobile/)).toHaveCount(0)
 })

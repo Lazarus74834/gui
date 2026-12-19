@@ -72,17 +72,22 @@ import {
   type ChatForm,
   type ChatGrab,
   type ChatSnapshot,
+  type DeviceViewport,
   type DevServerState,
   type DrawerState,
   type DrawerTab,
+  deviceOf,
   drawerNeighbor,
   frameViewport,
   type ImageAttachment,
   isCustomViewport,
+  isLandscapeViewport,
   isRegion,
+  isRotatable,
   isTerminalId,
   type MorphKind,
   type NodeSetup,
+  oriented,
   type PageCommentOptions,
   type PanelEdge,
   type PhonePicks,
@@ -97,8 +102,11 @@ import {
   type Rect,
   type RegionContext,
   type RemotePreviewState,
+  type RotatableViewport,
+  rotated,
   type SentImage,
   type SetupConsent,
+  SIDE_BY_SIDE_VIEWPORTS,
   type StartCommandInput,
   type TabKind,
   type TabStatus,
@@ -107,6 +115,7 @@ import {
   type UnsentPart,
   type UpdateOffer,
   type VariationAction,
+  VIEWPORTS,
   type Viewport,
   type ViewportFrame,
   viewportSpec,
@@ -139,6 +148,7 @@ import { ExpoViews } from './device/expo-views'
 import type { FramePort } from './device/frames'
 import { createDriver, deviceUnavailable } from './device/registry'
 import { type DeviceSession, type OpenApp, openPage, showDevice } from './device/session'
+import { DeviceMirrors } from './device-mirrors'
 import { ExternalOpens, USER_GESTURES } from './external-opens'
 import { Guides } from './guides'
 import {
@@ -249,7 +259,14 @@ import {
 } from './trust'
 import { currentOffer, updateOffer } from './updates'
 import { Variations } from './variations'
-import { placePreview, ViewportEmulation, type Zoom, zoomed } from './viewport'
+import {
+  type Placement,
+  placeGroup,
+  placePreview,
+  ViewportEmulation,
+  type Zoom,
+  zoomed,
+} from './viewport'
 import { onVoiceAvailability, sendCapture, sendSpoken, VoiceMode, voiceUnavailable } from './voice'
 import { recordTestSound, WaitingNotice } from './waiting-notice'
 import { isPublicWebsite, LOCAL_ADDRESS } from './web-session'
@@ -509,6 +526,10 @@ export class ProjectTab implements ChatPanelOwner {
    * fitting until the user zooms.
    */
   private zooms: Partial<Record<Viewport, Zoom>> = { desktop: 1 }
+  /** The devices beside the preview while side by side: copies of its page */
+  private readonly mirrors: DeviceMirrors
+  /** The tablet and phone the user last turned on their side, which they come back as */
+  private readonly landscape = new Set<RotatableViewport>()
   /** Resizes the live preview into a new layout, like a window being resized (preview-morph.ts). */
   readonly morph: PreviewMorph
   /** The viewport the agent's width checks show for a moment, in place of the user's */
@@ -828,6 +849,8 @@ export class ProjectTab implements ChatPanelOwner {
         devices: DEVICE_KINDS.filter((kind) => !deviceUnavailable(kind)),
         viewport: 'desktop',
         frame: null,
+        sideBySide: [],
+        mirrors: [],
         zoom: 1,
         selecting: false,
         voice: false,
@@ -869,6 +892,11 @@ export class ProjectTab implements ChatPanelOwner {
 
     this.inspector = new Inspector(this.preview.webContents, () => this.emulation.scale)
     this.emulation = new ViewportEmulation(this.inspector)
+    this.mirrors = new DeviceMirrors({
+      partition: () => this.previewPartition,
+      allowed: (url) => this.isAllowedPreviewUrl(url),
+      keyboardOwner: () => this.keyboardOwner(),
+    })
     this.morph = new PreviewMorph({
       window: () => this.host.win,
       send: (event) => this.send(Events.morph, event),
@@ -1176,6 +1204,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.panel.deactivate()
     const { contentView } = this.host.win
     contentView.removeChildView(this.preview)
+    this.mirrors.detach()
     this.guides.unmount()
     contentView.removeChildView(this.picker.view)
     if (this.website) {
@@ -3100,6 +3129,7 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.reopenOnPhone()) return
     if (this.website) return this.website.view.webContents.reload()
     if (!this.state.preview.url) return
+    this.mirrors.reload(false)
     if (this.preview.webContents.getURL() === 'about:blank') {
       void this.loadPreview(this.state.preview.url)
     } else this.preview.webContents.reload()
@@ -3110,6 +3140,7 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.reopenOnPhone()) return
     if (this.website) return this.website.view.webContents.reloadIgnoringCache()
     if (!this.state.preview.url) return
+    this.mirrors.reload(true)
     if (this.preview.webContents.getURL() === 'about:blank') {
       void this.loadPreview(this.state.preview.url)
     } else this.preview.webContents.reloadIgnoringCache()
@@ -3304,7 +3335,88 @@ export class ProjectTab implements ChatPanelOwner {
     // A viewport is the web page's: choosing one leaves the phone.
     const fromPhone = this.showsPhone
     if (fromPhone) this.setPreviewTarget('web')
+    // One device, on its own.
+    if (this.state.preview.sideBySide.length) {
+      if (!fromPhone) this.morphLayout('viewport')
+      this.patchPreview({ sideBySide: [] })
+    }
     this.showViewport(viewport, !fromPhone)
+  }
+
+  /**
+   * A device the user picked from the toolbar or the View menu: a tablet or phone comes the way
+   * up it was last turned.
+   */
+  pickViewport(viewport: Viewport) {
+    const device = deviceOf(viewport)
+    const turned =
+      device && !isLandscapeViewport(viewport) ? oriented(device, this.isTurned(device)) : viewport
+    this.setViewport(turned)
+  }
+
+  private isTurned(device: DeviceViewport) {
+    return isRotatable(device) && this.landscape.has(device)
+  }
+
+  /**
+   * Ticks or unticks `device` to show side by side with the others ticked (the viewport menu).
+   * Ticking the first one puts it beside the device showing; unticking down to one shows that
+   * one on its own. The last one can't be unticked: something always shows.
+   */
+  toggleSideBySide(device: DeviceViewport) {
+    if (!SIDE_BY_SIDE_VIEWPORTS.includes(device)) return
+    const { sideBySide, viewport } = this.state.preview
+    const current = deviceOf(viewport)
+    const ticked =
+      sideBySide.length > 0
+        ? sideBySide
+        : current && SIDE_BY_SIDE_VIEWPORTS.includes(current)
+          ? [viewport]
+          : []
+    const had = ticked.some((each) => deviceOf(each) === device)
+    const order = (each: Viewport) => VIEWPORTS.findIndex(({ id }) => id === deviceOf(each))
+    const next = (
+      had
+        ? ticked.filter((each) => deviceOf(each) !== device)
+        : [...ticked, oriented(device, this.isTurned(device))]
+    ).sort((a, b) => order(a) - order(b))
+    const [first] = next
+    if (!first) return
+    this.agentViewport.userChose()
+    const fromPhone = this.showsPhone
+    if (fromPhone) this.setPreviewTarget('web')
+    // The preview stays the device it is while that's still ticked.
+    const shown = next.includes(viewport) ? viewport : first
+    if (!fromPhone) this.morphLayout('viewport')
+    this.patchPreview({ sideBySide: next.length > 1 ? next : [], viewport: shown })
+    this.layout()
+  }
+
+  /**
+   * Turns the tablet or phone that's `viewport` on its side, or back upright: the preview when
+   * it's that device, and its copy when it's beside the preview. It stays that way up.
+   */
+  rotateViewport(viewport: Viewport) {
+    const device = deviceOf(viewport)
+    if (!device || !isRotatable(device) || this.showsPhone) return
+    const preview = this.state.preview
+    const turn = (each: Viewport) => (deviceOf(each) === device ? rotated(each) : each)
+    const isPreview = deviceOf(preview.viewport) === device
+    const now = isPreview
+      ? preview.viewport
+      : preview.sideBySide.find((each) => deviceOf(each) === device)
+    if (!now) return
+    if (isLandscapeViewport(rotated(now))) this.landscape.add(device)
+    else this.landscape.delete(device)
+    if (isPreview) {
+      this.agentViewport.userChose()
+      this.morphLayout('viewport')
+    }
+    this.patchPreview({
+      viewport: turn(preview.viewport),
+      sideBySide: preview.sideBySide.map(turn),
+    })
+    this.layout()
   }
 
   private showViewport(viewport: Viewport, morph: boolean) {
@@ -3346,7 +3458,8 @@ export class ProjectTab implements ChatPanelOwner {
       this.send(Events.board, { type: 'zoom', step })
       return
     }
-    if (this.showsPhone) return shell.beep()
+    // Side by side, the devices share one scale: as large as they all fit.
+    if (this.showsPhone || this.sideBySideShown()) return shell.beep()
     const { viewport } = this.state.preview
     const zoom = this.zoomOf(viewport)
     const next = zoomed(viewport, this.previewArea(), zoom, step)
@@ -3508,6 +3621,7 @@ export class ProjectTab implements ChatPanelOwner {
       this.reloadingFrame = null
       this.keepKeyboard()
       this.problems.clearConsole()
+      this.mirrors.follow(url)
       this.onNavigated(url)
     })
     wc.on('console-message', (event) => {
@@ -3516,7 +3630,9 @@ export class ProjectTab implements ChatPanelOwner {
       this.problems.addConsole(event.level, event.message, where)
     })
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (activeWc() && isMainFrame) this.onNavigated(url)
+      if (!activeWc() || !isMainFrame) return
+      this.mirrors.follow(url)
+      this.onNavigated(url)
     })
     wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       // -3 is ERR_ABORTED, which fires for superseded navigations.
@@ -6224,7 +6340,11 @@ export class ProjectTab implements ChatPanelOwner {
     const preview = this.state.preview
     // Even while nothing shows, so a page that loads lays out at its viewport's size at once.
     const { viewport } = preview
-    const { bounds, emulation } = placePreview(viewport, area, this.zoomOf(viewport))
+    // Side by side, the preview has its place in the row, and the copies the others.
+    const row = this.sideBySideShown() ? placeGroup(preview.sideBySide, area) : []
+    const own = row.find((placement) => placement.viewport === viewport)
+    const { bounds, emulation } = own ?? placePreview(viewport, area, this.zoomOf(viewport))
+    const others = own ? row.filter((placement) => placement !== own) : []
     this.placement = bounds
     const covered = this.host.sheetShown
     // A phone shows in the page's place.
@@ -6270,7 +6390,37 @@ export class ProjectTab implements ChatPanelOwner {
     // Mid-morph the chrome draws the device frame where the view is; this one shows once it rests.
     const rect = inCanvas(bounds, this.host.canvas)
     this.showFrame(frame && !this.showsPhone ? { viewport, rect, scale: frame.scale } : null)
+    // The copies show beside the page at rest, not mid-morph nor beside a website over it.
+    this.placeMirrors(others, visible && !live && !websiteShown)
     this.panel.layoutChat()
+  }
+
+  /** The devices beside the preview, and their frames for the chrome to draw. */
+  private placeMirrors(others: Placement[], shown: boolean) {
+    this.mirrors.place(this.host.win.contentView, this.preview, others, shown)
+    const frames: ViewportFrame[] = shown
+      ? others.map(({ viewport, bounds, emulation }) => ({
+          viewport,
+          rect: inCanvas(bounds, this.host.canvas),
+          scale: emulation.scale,
+        }))
+      : []
+    if (JSON.stringify(frames) !== JSON.stringify(this.state.preview.mirrors))
+      this.patchPreview({ mirrors: frames })
+  }
+
+  /**
+   * The preview is side by side with other devices: two or more are ticked and it shows one
+   * of them (not a size of the agent's for a moment, a phone, or a canvas's frame).
+   */
+  private sideBySideShown() {
+    const { sideBySide, viewport } = this.state.preview
+    return (
+      sideBySide.length > 1 &&
+      sideBySide.includes(viewport) &&
+      !this.showsPhone &&
+      !this.resources.board
+    )
   }
 
   /** Tells the chrome where the device frame is, to draw its edge and label, when that changes. */
@@ -6873,6 +7023,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.clearGuideEnd()
     this.problems.dispose()
     this.disposeProjectResources()
+    this.mirrors.dispose()
     this.emulation.dispose()
     this.picker.dispose()
     this.guides.dispose()
