@@ -189,6 +189,13 @@ export class DeviceMirrors {
     }
   }
 
+  /** A picture of the copy of `device` as it's drawn now, or null without one. */
+  capture(device: DeviceViewport | null) {
+    const mirror = device && this.mirrors.get(device)
+    const wc = mirror?.view.webContents
+    return wc && !wc.isDestroyed() ? wc.capturePage() : Promise.resolve(null)
+  }
+
   /** Out of the window (the tab went to the background); their pages keep running. */
   detach() {
     for (const mirror of this.mirrors.values()) mirror.detach()

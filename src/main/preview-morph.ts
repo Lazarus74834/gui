@@ -44,6 +44,16 @@ let lastId = 0
 const morphing = new Set<number>()
 if (!app.isPackaged) (globalThis as { guiMorphing?: Set<number> }).guiMorphing = morphing
 
+/**
+ * Other motion of the preview (a device turning, device-turn.ts) that the end-to-end tests wait
+ * out as they do a morph: its id, held until `release`.
+ */
+export function trackMotion(): { id: number; release: () => void } {
+  const id = ++lastId
+  morphing.add(id)
+  return { id, release: () => morphing.delete(id) }
+}
+
 type Phase = 'idle' | 'armed' | 'moving'
 
 /** A morph event without its id, which `PreviewMorph.send` adds. */

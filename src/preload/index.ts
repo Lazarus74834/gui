@@ -126,6 +126,8 @@ const api: GuiApi = {
   setViewport: send(Send.setViewport),
   toggleSideBySide: send(Send.toggleSideBySide),
   rotateViewport: send(Send.rotateViewport),
+  onTurn: (cb) => subscribe(Events.turn, cb),
+  turnDrawn: send(Send.turnDrawn),
   zoomPreview: send(Send.zoomPreview),
   setPreviewTarget: send(Send.setPreviewTarget),
   watchDevice: send(Send.watchDevice),

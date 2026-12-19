@@ -44,6 +44,7 @@ import type {
   StorageKind,
   TerminalId,
   ToolbarMenuItem,
+  TurnEvent,
   UnsentPart,
   VariationAction,
   Viewport,
@@ -149,6 +150,8 @@ export const Send = {
   setViewport: 'preview:viewport',
   toggleSideBySide: 'preview:side-by-side',
   rotateViewport: 'preview:rotate',
+  /** The chrome has drawn a turn's pictures under the live views (`TurnEvent` hold) */
+  turnDrawn: 'preview:turn-drawn',
   zoomPreview: 'preview:zoom',
   setPreviewTarget: 'preview:target',
   watchDevice: 'device:watch',
@@ -316,6 +319,8 @@ export const Events = {
   /** Whether anyone can see the chat page (true) or it's out of sight (false) */
   chatSeen: 'chat:seen',
   morph: 'layout:morph',
+  /** A tablet or phone turning on its side (`TurnEvent`) */
+  turn: 'preview:turn',
   /** The chat sidebar mid-slide (`SidebarSlide`) */
   sidebarSlide: 'layout:sidebar-slide',
   /** Main's motion needs the page's frames (true) or is done with them (false) */
@@ -596,6 +601,10 @@ export interface GuiApi {
   toggleSideBySide(device: DeviceViewport): void
   /** Turns the tablet or phone shown as `viewport` on its side, or back upright */
   rotateViewport(viewport: Viewport): void
+  /** A tablet or phone turning (`TurnEvent`): the chrome draws it turning, its view hidden */
+  onTurn(cb: (event: TurnEvent) => void): Unsubscribe
+  /** The chrome has drawn turn `id`'s pictures under the live views, which can now hide */
+  turnDrawn(id: number): void
   /** Zooms the viewport shown in (`step` 1), out (-1), or back to 100% or fitting (0) */
   zoomPreview(step: 1 | -1 | 0): void
   /**

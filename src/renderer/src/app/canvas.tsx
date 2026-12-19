@@ -56,6 +56,7 @@ import { needsSignIn, useAccount } from '../lib/use-account'
 import { useAction } from '../settings/use-action'
 import { DeviceFrame } from './device-frame'
 import { DeviceScreen } from './device-screen'
+import { useDeviceTurns } from './device-turn'
 import { FixStartupButton } from './fix-startup'
 import { GitHubRepositories, matchRepository, useGitHub } from './github-repositories'
 import { useMorphDrawsFrame } from './layout-morph'
@@ -150,6 +151,7 @@ export function Canvas({ state }: { state: WindowState }) {
           <ViewportEdge key={deviceOf(frame.viewport) ?? frame.viewport} frame={frame} rotatable />
         ))}
       {preview.still && !preview.visible && <Still src={preview.still} frame={preview.frame} />}
+      <DeviceTurns tab={state.activeTab} />
       {/* The column sits in the middle while it fits (its text still starts at the left);
           scrolls from the top in a short window. */}
       <div
@@ -179,6 +181,16 @@ export function Canvas({ state }: { state: WindowState }) {
       <Rulers />
     </main>
   )
+}
+
+/**
+ * A tablet or phone turning on its side: main hides the live pages and their pictures turn
+ * here, over the canvas's message and under nothing that takes the pointer.
+ */
+function DeviceTurns({ tab }: { tab: string | null }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useDeviceTurns(ref, tab)
+  return <div ref={ref} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" />
 }
 
 /**

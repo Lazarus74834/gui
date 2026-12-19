@@ -763,9 +763,15 @@ test('devices show side by side, and a tablet or phone turns on its side', async
   await expect(label(/^Mobile · 390 × 844/)).toBeVisible()
   await session.shot('side-by-side')
 
-  // The phone beside the preview turns on its side, then the preview's tablet does.
+  // The phone beside the preview turns on its side, then the preview's tablet does. Each turns
+  // as a device would: pictures of the pages turn and move in their place, then the live pages
+  // are back.
+  const turning = session.chrome.locator('[data-device-turn]')
   await session.chrome.getByRole('button', { name: 'Rotate Mobile to Landscape' }).click()
+  await expect(turning).toHaveCount(3)
+  await session.shot('turning')
   await pagesAt(session, ['1440x900', '820x1180', '844x390'], 'the phone on its side')
+  await expect(turning).toHaveCount(0)
   expect((await session.state()).preview.sideBySide).toEqual([
     'laptop',
     'tablet',

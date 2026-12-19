@@ -662,6 +662,34 @@ export type MorphEvent =
     }
   | { type: 'end'; id: number }
 
+/** A device on the canvas in a turn (`TurnEvent`): where its screen is, and what it shows. */
+export interface TurnDevice {
+  viewport: Viewport
+  /** Its screen, in the canvas's coordinates */
+  rect: Rect
+  /** How large its page is drawn, for its label */
+  scale: number
+}
+
+/**
+ * Main → the chrome, one turn of a tablet or phone (`id`, main/device-turn.ts): pictures of
+ * the devices on screen, to draw under the live views (`hold`, which the chrome answers with
+ * `turnDrawn`); where each goes, the views now hidden (`go`: `quarter` 1 turns it clockwise
+ * onto its side, -1 back upright, 0 only moves it); pictures of them laid out there, upright
+ * (`settled`, null for one that couldn't be taken); and the live views back (`end`).
+ */
+export type TurnEvent =
+  | { type: 'hold'; id: number; devices: (TurnDevice & { image: string })[] }
+  | {
+      type: 'go'
+      id: number
+      ms: number
+      /** In `hold`'s order; null for a device no longer shown */
+      devices: ((TurnDevice & { quarter: -1 | 0 | 1 }) | null)[]
+    }
+  | { type: 'settled'; id: number; images: (string | null)[] }
+  | { type: 'end'; id: number }
+
 /**
  * Main → the chrome, while the chat sidebar slides in or out: how much of it is in the window
  * on each side now, in px, as main last placed it. Null once it rests where `sidebarWidth`

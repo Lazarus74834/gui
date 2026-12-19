@@ -149,6 +149,7 @@ import type { FramePort } from './device/frames'
 import { createDriver, deviceUnavailable } from './device/registry'
 import { type DeviceSession, type OpenApp, openPage, showDevice } from './device/session'
 import { DeviceMirrors } from './device-mirrors'
+import { DeviceTurn, type TurnShot } from './device-turn'
 import { ExternalOpens, USER_GESTURES } from './external-opens'
 import { Guides } from './guides'
 import {
@@ -532,6 +533,8 @@ export class ProjectTab implements ChatPanelOwner {
   private readonly landscape = new Set<RotatableViewport>()
   /** Resizes the live preview into a new layout, like a window being resized (preview-morph.ts). */
   readonly morph: PreviewMorph
+  /** A tablet or phone turning on its side, drawn as it would in the hand (device-turn.ts) */
+  readonly turn: DeviceTurn
   /** The viewport the agent's width checks show for a moment, in place of the user's */
   private readonly agentViewport: AgentViewport
   /** Whether the temporary agent viewport was started by an external MCP agent */
@@ -914,6 +917,10 @@ export class ProjectTab implements ChatPanelOwner {
         this.panel.landFloat()
       },
     })
+    this.turn = new DeviceTurn({
+      send: (event) => this.send(Events.turn, event),
+      layout: () => this.layout(),
+    })
     this.presence = new PreviewPresence((agent) => {
       if (this.disposed) return
       this.patchPreview({ agent })
@@ -1201,6 +1208,7 @@ export class ProjectTab implements ChatPanelOwner {
     // A morph of the preview ends too, in its new layout, with the docked chat in its place
     // (the view is placed again when the tab is back).
     this.morph.finish(false)
+    this.turn.finish(false)
     this.panel.deactivate()
     const { contentView } = this.host.win
     contentView.removeChildView(this.preview)
@@ -3331,6 +3339,7 @@ export class ProjectTab implements ChatPanelOwner {
   /** The user's pick (toolbar, View menu, ⌃1–⌃4): theirs, and the agent's checks come back to it. */
   setViewport(viewport: Viewport) {
     if (!this.canShow(viewport)) return
+    this.turn.finish()
     this.agentViewport.userChose()
     // A viewport is the web page's: choosing one leaves the phone.
     const fromPhone = this.showsPhone
@@ -3382,6 +3391,7 @@ export class ProjectTab implements ChatPanelOwner {
     ).sort((a, b) => order(a) - order(b))
     const [first] = next
     if (!first) return
+    this.turn.finish()
     this.agentViewport.userChose()
     const fromPhone = this.showsPhone
     if (fromPhone) this.setPreviewTarget('web')
@@ -3399,24 +3409,71 @@ export class ProjectTab implements ChatPanelOwner {
   rotateViewport(viewport: Viewport) {
     const device = deviceOf(viewport)
     if (!device || !isRotatable(device) || this.showsPhone) return
-    const preview = this.state.preview
-    const turn = (each: Viewport) => (deviceOf(each) === device ? rotated(each) : each)
-    const isPreview = deviceOf(preview.viewport) === device
-    const now = isPreview
-      ? preview.viewport
-      : preview.sideBySide.find((each) => deviceOf(each) === device)
-    if (!now) return
-    if (isLandscapeViewport(rotated(now))) this.landscape.add(device)
-    else this.landscape.delete(device)
-    if (isPreview) {
-      this.agentViewport.userChose()
-      this.morphLayout('viewport')
+    this.turn.finish()
+    if (!this.shownAs(device)) return
+    // Turned as it is when the turn is made. Drawn turning, or where the preview can't move in
+    // sight (or is mid-morph), at once, the preview morphing into its new shape.
+    const make = (drawn: boolean) => {
+      const now = this.shownAs(device)
+      if (this.disposed || !now) return
+      if (isLandscapeViewport(rotated(now))) this.landscape.add(device)
+      else this.landscape.delete(device)
+      const preview = this.state.preview
+      if (deviceOf(preview.viewport) === device) {
+        this.agentViewport.userChose()
+        if (!drawn) this.morphLayout('viewport')
+      }
+      const turn = (each: Viewport) => (deviceOf(each) === device ? rotated(each) : each)
+      this.patchPreview({
+        viewport: turn(preview.viewport),
+        sideBySide: preview.sideBySide.map(turn),
+      })
+      this.layout()
     }
-    this.patchPreview({
-      viewport: turn(preview.viewport),
-      sideBySide: preview.sideBySide.map(turn),
-    })
-    this.layout()
+    if (this.morph.active || !this.morphEligible()) return make(false)
+    void this.turn.run(
+      this.devicesShown(),
+      () => make(true),
+      () => this.devicesShown(),
+    )
+  }
+
+  /** `device` as it's shown: the preview, or beside it. */
+  private shownAs(device: DeviceViewport) {
+    const { viewport, sideBySide } = this.state.preview
+    if (deviceOf(viewport) === device) return viewport
+    return sideBySide.find((each) => deviceOf(each) === device)
+  }
+
+  /** The devices on screen, the preview first, and how to photograph each (for a turn). */
+  private devicesShown(): TurnShot[] {
+    const { canvas } = this.host
+    const { viewport } = this.state.preview
+    const { bounds, emulation, others } = this.placeDevices(this.previewArea())
+    const page = this.preview.webContents
+    return [
+      {
+        viewport,
+        rect: inCanvas(bounds, canvas),
+        scale: emulation?.scale ?? 1,
+        capture: () => (page.isDestroyed() ? Promise.resolve(null) : page.capturePage()),
+      },
+      ...others.map((each) => ({
+        viewport: each.viewport,
+        rect: inCanvas(each.bounds, canvas),
+        scale: each.emulation.scale,
+        capture: () => this.mirrors.capture(deviceOf(each.viewport)),
+      })),
+    ]
+  }
+
+  /** Where the preview goes in `area`, and side by side the devices beside it. */
+  private placeDevices(area: Rect) {
+    const { viewport, sideBySide } = this.state.preview
+    const row = this.sideBySideShown() ? placeGroup(sideBySide, area) : []
+    const own = row.find((placement) => placement.viewport === viewport)
+    const { bounds, emulation } = own ?? placePreview(viewport, area, this.zoomOf(viewport))
+    return { bounds, emulation, others: own ? row.filter((placement) => placement !== own) : [] }
   }
 
   private showViewport(viewport: Viewport, morph: boolean) {
@@ -6341,23 +6398,23 @@ export class ProjectTab implements ChatPanelOwner {
     // Even while nothing shows, so a page that loads lays out at its viewport's size at once.
     const { viewport } = preview
     // Side by side, the preview has its place in the row, and the copies the others.
-    const row = this.sideBySideShown() ? placeGroup(preview.sideBySide, area) : []
-    const own = row.find((placement) => placement.viewport === viewport)
-    const { bounds, emulation } = own ?? placePreview(viewport, area, this.zoomOf(viewport))
-    const others = own ? row.filter((placement) => placement !== own) : []
+    const { bounds, emulation, others } = this.placeDevices(area)
     this.placement = bounds
     const covered = this.host.sheetShown
     // A phone shows in the page's place.
     const visible = this.pageShown && area.width > 0 && !covered
     // Nothing on screen to morph into: the new layout is simply there.
     if (!visible) this.morph.finish(false)
+    if (!visible && this.turn.hiding) this.turn.finish(false)
+    // Mid-turn the chrome draws the devices turning, in their place: the live views are hidden.
+    const turning = this.turn.hiding
     // Desktop's zoom emulates too, without a frame.
     const frame = viewportSpec(viewport).size !== null && emulation
     // Where the view goes: here, or mid-morph where its resize has got to on the way.
     const placed = { rect: bounds, scale: emulation?.scale ?? 1, frame: frame ? viewport : null }
     const live = this.morph.place(placed)
     this.preview.setBounds(live?.rect ?? bounds)
-    this.preview.setVisible(visible)
+    this.preview.setVisible(visible && !turning)
     // A website the agent opened lies over the app, in its viewport, whether or not the app
     // has a page to show; with the app on a phone, it stays out of sight. Wait for its first
     // navigation to paint so it never flashes blank.
@@ -6385,13 +6442,15 @@ export class ProjectTab implements ChatPanelOwner {
     }
     this.emulation.set(live ? live.emulation : emulation)
     // Guides follow the app's own page, at rest: not mid-morph, nor under a website or a sheet.
-    const guided = visible && !live && !website && !this.resources.board
+    const guided = visible && !live && !website && !this.resources.board && !turning
     this.guides.place(this.host.win.contentView, guided ? bounds : null, this.host.canvas)
     // Mid-morph the chrome draws the device frame where the view is; this one shows once it rests.
     const rect = inCanvas(bounds, this.host.canvas)
-    this.showFrame(frame && !this.showsPhone ? { viewport, rect, scale: frame.scale } : null)
+    this.showFrame(
+      frame && !this.showsPhone && !turning ? { viewport, rect, scale: frame.scale } : null,
+    )
     // The copies show beside the page at rest, not mid-morph nor beside a website over it.
-    this.placeMirrors(others, visible && !live && !websiteShown)
+    this.placeMirrors(others, visible && !live && !websiteShown && !turning)
     this.panel.layoutChat()
   }
 
@@ -6445,6 +6504,8 @@ export class ProjectTab implements ChatPanelOwner {
    * at the final layout), rather than jumping there.
    */
   morphLayout(kind: MorphKind) {
+    // A device mid-turn lands first, its view back where the morph starts from.
+    this.turn.finish()
     this.morph.request(kind, this.morphEligible())
     this.panel.holdFloat()
     // Mid-move a request only retargets, so `moving` won't come again: fly now.
@@ -7019,6 +7080,7 @@ export class ProjectTab implements ChatPanelOwner {
     updateOffer.off('change', this.onUpdateReady)
     this.stopVoiceAvailability()
     this.morph.dispose()
+    this.turn.dispose()
     if (this.rehighlightTimer) clearTimeout(this.rehighlightTimer)
     this.clearGuideEnd()
     this.problems.dispose()

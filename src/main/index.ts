@@ -1489,6 +1489,9 @@ function registerIpc() {
   on(Send.rotateViewport, (tab, viewport) => {
     if (isViewport(viewport) || isLandscapeViewport(viewport)) tab.rotateViewport(viewport)
   })
+  on(Send.turnDrawn, (tab, id) => {
+    if (typeof id === 'number') tab.turn.drawn(id)
+  })
   on(Send.zoomPreview, (tab, step) => {
     if (step === 1 || step === -1 || step === 0) tab.zoom(step)
   })
