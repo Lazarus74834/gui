@@ -43,11 +43,22 @@ if [ ! -d "$app" ]; then
   exit 1
 fi
 
-# Quit only this copy (by its own bundle id); the normal Gui keeps running.
-if osascript -e "application id \"$APP_ID\" is running" 2>/dev/null | grep -q true; then
+# Quit only this copy (by its own bundle id); the normal Gui keeps running. Never replace it
+# while it's still open.
+running() { osascript -e "application id \"$APP_ID\" is running" 2>/dev/null | grep -q true; }
+if running; then
   echo "Quitting $NAME to replace it…"
-  osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null
-  sleep 2
+  osascript -e "with timeout of 10 seconds" -e "tell application id \"$APP_ID\" to quit" \
+    -e "end timeout" >/dev/null 2>&1 || true
+  waited=0
+  while running; do
+    if [ "$waited" -ge 60 ]; then
+      echo "$NAME is still open. Quit it, then run this again." >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
 fi
 
 rm -rf "$target"

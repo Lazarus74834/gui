@@ -230,7 +230,10 @@ import {
 
 // Windows: keep cmd.exe and libuv from searching the current directory before PATH.
 if (IS_WINDOWS) process.env.NoDefaultCurrentDirectoryInExePath = '1'
-app.setName('Gui')
+// The data folder and the keychain item that encrypts cookies ("Gui Safe Storage") are named
+// after the app. A packaged copy keeps its own product name, so one built under another name
+// (scripts/install-alongside.sh) has its own and runs beside Gui rather than in Gui's data.
+if (!app.isPackaged) app.setName('Gui')
 keepInBackground()
 
 /** What a data folder holds once it's been used; a fresh one only has Chromium's files. */
